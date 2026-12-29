@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aura API &amp; MCP Explorer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    body { background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+    .mono { font-family: ui-monospace, "JetBrains Mono", monospace; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col" x-data="explorerApp()" x-init="init()">
+  <!-- Top Bar -->
+  <header class="h-12 px-4 bg-[#161b22] border-b border-[#30363d] flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <span class="font-semibold text-sm tracking-tight text-white" x-text="meta.name || 'Aura API & MCP Explorer'"></span>
+      <span class="text-xs mono px-2 py-0.5 rounded bg-[#1f2630] border border-[#30363d] text-sky-400" x-text="'v' + (meta.version || '0.1.0')"></span>
+    </div>
+    <div class="flex items-center gap-2">
+      <button @click="tab = 'rest'" :class="tab === 'rest' ? 'bg-sky-500/20 border-sky-400/40 text-sky-300' : 'bg-[#1f2630] border-[#30363d] text-slate-400'" class="px-3 py-1 text-xs font-medium rounded border transition">REST Docs (Scalar)</button>
+      <button @click="tab = 'mcp'" :class="tab === 'mcp' ? 'bg-sky-500/20 border-sky-400/40 text-sky-300' : 'bg-[#1f2630] border-[#30363d] text-slate-400'" class="px-3 py-1 text-xs font-medium rounded border transition">MCP Inspector (<span x-text="tools.length"></span>)</button>
+      <a href="/api/openapi.json" target="_blank" class="px-2.5 py-1 text-xs mono rounded bg-[#0d1117] border border-[#30363d] text-slate-400 hover:text-white">openapi.json</a>
+    </div>
+  </header>
+
+  <!-- TAB 1: SCALAR REST DOCS -->
+  <section x-show="tab === 'rest'" class="flex-1">
+    <script id="api-reference" data-url="/api/openapi.json"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  </section>
+
+  <!-- TAB 2: MCP INSPECTOR -->
+  <section x-show="tab === 'mcp'" class="flex-1 grid grid-cols-12 min-h-0" style="display:none">
+    <!-- Left Tool List -->
+    <aside class="col-span-4 border-r border-[#30363d] bg-[#161b22] p-4 overflow-y-auto space-y-3">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Bearer Token / API Key (optional)</label>
+        <input x-model="bearerToken" type="password" placeholder="Authorization: Bearer ..." class="w-full px-2.5 py-1.5 text-xs mono rounded bg-[#0d1117] border border-[#30363d] text-slate-200 focus:outline-none focus:border-sky-400" />
+      </div>
+      <div class="text-xs font-semibold text-slate-400 uppercase tracking-wider pt-2">Registered MCP Tools</div>
+      <template x-if="tools.length === 0">
+        <div class="text-xs text-slate-500">No MCP tools registered.</div>
+      </template>
+      <div class="space-y-2">
+        <template x-for="t in tools" :key="t.name">
+          <button @click="selectTool(t)" :class="selected && selected.name === t.name ? 'border-sky-400 bg-sky-500/10' : 'border-[#30363d] bg-[#0d1117] hover:bg-[#1f2630]'" class="w-full text-left p-3 rounded-lg border transition">
+            <div class="flex items-center justify-between gap-2">
+              <span class="mono text-xs font-semibold text-white" x-text="t.name"></span>
+              <div class="flex gap-1">
+                <span x-show="t.read_only" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">read-only</span>
+                <span x-show="t.destructive" class="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30">destructive</span>
+                <span x-show="t.idempotent" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/60 text-slate-300">idempotent</span>
+              </div>
+            </div>
+            <p class="text-xs text-slate-400 mt-1" x-text="t.description || 'No description'"></p>
+          </button>
+        </template>
+      </div>
+    </aside>
+
+    <!-- Right Tool Runner -->
+    <main class="col-span-8 p-5 overflow-y-auto space-y-4">
+      <template x-if="!selected">
+        <div class="text-sm text-slate-500">Select an MCP tool on the left to inspect its schema and execute a live JSON-RPC call against <code class="mono text-sky-400" x-text="meta.mcp_path || '/mcp'"></code>.</div>
+      </template>
+
+      <template x-if="selected">
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-semibold mono text-white" x-text="selected.name"></h2>
+              <p class="text-xs text-slate-400" x-text="selected.description"></p>
+            </div>
+            <button @click="runTool()" :disabled="running" class="px-4 py-1.5 text-xs font-medium rounded bg-sky-500/20 border border-sky-400/50 text-sky-300 hover:bg-sky-500/30 disabled:opacity-50">
+              <span x-text="running ? 'Calling...' : 'Execute Tool'"></span>
+            </button>
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">JSON Arguments</label>
+            <textarea x-model="payloadText" rows="7" spellcheck="false" class="w-full p-3 text-xs mono rounded-lg bg-[#0a0e14] border border-[#30363d] text-slate-100 focus:outline-none focus:border-sky-400"></textarea>
+          </div>
+
+          <div x-show="responseText !== ''" class="space-y-1">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-300">JSON-RPC Response</span>
+              <span class="mono text-slate-400" x-text="latencyMs + ' ms'"></span>
+            </div>
+            <pre class="p-3 text-xs mono rounded-lg bg-[#0a0e14] border border-[#30363d] text-emerald-300 overflow-x-auto whitespace-pre-wrap" x-text="responseText"></pre>
+          </div>
+        </div>
+      </template>
+    </main>
+  </section>
+
+  <script>
+    function explorerApp() {
+      return {
+        tab: 'mcp',
+        meta: {},
+        tools: [],
+        selected: null,
+        bearerToken: '',
+        payloadText: '{}',
+        responseText: '',
+        latencyMs: 0,
+        running: false,
+        mcpSessionId: '',
+
+        async init() {
+          const res = await fetch('/api/explorer/tools.json');
+          if (res.ok) {
+            this.meta = await res.json();
+            this.tools = this.meta.tools || [];
+            if (this.tools.length > 0) this.selectTool(this.tools[0]);
+          }
+        },
+
+        selectTool(t) {
+          this.selected = t;
+          this.responseText = '';
+          this.payloadText = JSON.stringify(this.sampleFromSchema(t.input_schema), null, 2);
+        },
+
+        sampleFromSchema(schema) {
+          if (!schema || !schema.properties) return {};
+          const obj = {};
+          for (const [k, prop] of Object.entries(schema.properties)) {
+            const typ = prop.type || (Array.isArray(prop.types) ? prop.types[0] : 'string');
+            if (typ === 'integer' || typ === 'number') obj[k] = 1;
+            else if (typ === 'boolean') obj[k] = false;
+            else if (typ === 'array') obj[k] = [];
+            else if (typ === 'object') obj[k] = {};
+            else obj[k] = '';
+          }
+          return obj;
+        },
+
+        async rpc(body) {
+          const headers = {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json, text/event-stream',
+          };
+          if (this.bearerToken.trim()) headers['Authorization'] = 'Bearer ' + this.bearerToken.trim();
+          if (this.mcpSessionId) headers['Mcp-Session-Id'] = this.mcpSessionId;
+          const resp = await fetch(this.meta.mcp_path || '/mcp', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+          });
+          const sid = resp.headers.get('Mcp-Session-Id');
+          if (sid) this.mcpSessionId = sid;
+          const text = await resp.text();
+          if (resp.headers.get('Content-Type')?.includes('text/event-stream')) {
+            const lines = text.split('\n').filter((l) => l.startsWith('data:'));
+            const last = lines[lines.length - 1];
+            return last ? JSON.parse(last.slice(5).trim()) : { raw: text };
+          }
+          return text ? JSON.parse(text) : { status: resp.status };
+        },
+
+        async runTool() {
+          if (!this.selected) return;
+          this.running = true;
+          const t0 = performance.now();
+          try {
+            const args = JSON.parse(this.payloadText || '{}');
+            if (!this.mcpSessionId) {
+              await this.rpc({
+                jsonrpc: '2.0', id: 1, method: 'initialize',
+                params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'aura-explorer', version: '0.1.0' } },
+              });
+            }
+            const out = await this.rpc({
+              jsonrpc: '2.0', id: Date.now(), method: 'tools/call',
+              params: { name: this.selected.name, arguments: args },
+            });
+            this.responseText = JSON.stringify(out, null, 2);
+          } catch (err) {
+            this.responseText = 'Error: ' + (err && err.message ? err.message : String(err));
+          } finally {
+            this.latencyMs = Math.round(performance.now() - t0);
+            this.running = false;
+          }
+        },
+      };
+    }
+  </script>
+</body>
+</html>
